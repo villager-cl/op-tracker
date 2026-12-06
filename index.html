@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>One Piece TCG Collection Tracker</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 1050px; margin: 2rem auto; padding: 0 1rem; background: #121212; color: #f0f0f0; }
+    h1 { color: #e63946; margin-bottom: 0.5rem; }
+    .stats { display: flex; gap: 1.5rem; background: #1e1e1e; padding: 1rem; border-radius: 8px; margin-bottom: 1.5rem; border: 1px solid #333; flex-wrap: wrap; }
+    .stats div { font-size: 1.1rem; }
+    .stats strong { color: #4cc9f0; }
+    .add-box { background: #1a1a1a; padding: 1rem; border-radius: 8px; border: 1px solid #333; margin-bottom: 1.5rem; }
+    .form-row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.75rem; }
+    input, select, button { padding: 0.55rem; border-radius: 4px; border: 1px solid #333; background: #252525; color: #fff; }
+    button { background: #e63946; border: none; cursor: pointer; font-weight: bold; }
+    button:hover { background: #d62828; }
+    button.secondary { background: #457b9d; }
+    button.secondary:hover { background: #366482; }
+    #statusMsg { font-size: 0.9rem; color: #f4a261; margin-left: 0.5rem; }
+    .preview-area { display: flex; gap: 1rem; align-items: center; margin-top: 0.5rem; }
+    #previewImg { height: 110px; border-radius: 6px; display: none; border: 1px solid #444; }
+    .controls { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+    th, td { padding: 0.75rem; text-align: left; border-bottom: 1px solid #333; vertical-align: middle; }
+    .card-thumb { width: 45px; height: auto; border-radius: 4px; cursor: pointer; transition: transform 0.15s; }
+    .card-thumb:hover { transform: scale(1.15); }
+    .qty-btn { padding: 0.2rem 0.6rem; margin: 0 0.2rem; background: #333; }
+    /* Modal for enlarged card view */
+    #imgModal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85); justify-content: center; align-items: center; z-index: 1000; }
+    #imgModal img { max-height: 85vh; border-radius: 12px; box-shadow: 0 0 25px rgba(0,0,0,0.8); }
+  </style>
+</head>
+<body>
+  <h1>🏴‍☠️ One Piece TCG Tracker</h1>
+
+  <!-- Summary Stats -->
+  <div class="stats">
+    <div>Total Cards: <strong id="totalCount">0</strong></div>
+    <div>Unique Cards: <strong id="uniqueCount">0</strong></div>
+    <div>Est. Value: <strong id="totalValue">$0.00</strong></div>
+  </div>
+
+  <!-- Add Card Section -->
+  <div class="add-box">
+    <div class="form-row">
+      <input type="text" id="cardId" placeholder="Card ID (e.g., OP01-025)" style="width: 170px;">
+      <button type="button" class="secondary" onclick="lookupCard()">Fetch Info</button>
+      <select id="variantSelect" style="display:none;" onchange="applyVariant()"></select>
+      <span id="statusMsg"></span>
+    </div>
+
+    <form id="cardForm">
+      <div class="form-row">
+        <input type="text" id="cardName" placeholder="Card Name" required>
+        <select id="cardColor">
+          <option value="Red">Red</option>
+          <option value="Green">Green</option>
+          <option value="Blue">Blue</option>
+          <option value="Purple">Purple</option>
+          <option value="Black">Black</option>
+          <option value="Yellow">Yellow</option>
+          <option value="Multi">Multi</option>
+        </select>
+        <input type="text" id="cardRarity" placeholder="Rarity (e.g., SR)" style="width: 110px;" required>
+        <input type="number" id="cardPrice" placeholder="Price ($)" step="0.01" min="0" value="0.00" style="width: 100px;" required>
+        <input type="number" id="cardQty" value="1" min="1" style="width: 65px;" required>
+        <input type="url" id="cardImgUrl" placeholder="Image URL (optional)" style="width: 200px;">
+        <button type="submit">Add to Collection</button>
+      </div>
+    </form>
+
+    <div class="preview-area">
+      <img id="previewImg" alt="Card Preview">
+    </div>
+  </div>
+
+  <!-- Search & Backup Controls -->
+  <div class="controls">
+    <input type="text" id="searchInput" placeholder="Search by ID or Name..." oninput="renderTable()">
+    <select id="filterColor" onchange="renderTable()">
+      <option value="">All Colors</option>
+      <option value="Red">Red</option>
+      <option value="Green">Green</option>
+      <option value="Blue">Blue</option>
+      <option value="Purple">Purple</option>
+      <option value="Black">Black</option>
+      <option value="Yellow">Yellow</option>
+      <option value="Multi">Multi</option>
+    </select>
+    <button class="secondary" onclick="exportData()">Export JSON</button>
+    <input type="file" id="importFile" accept=".json" style="display:none" onchange="importData(event)">
+    <button class="secondary" onclick="document.getElementById('importFile').click()">Import JSON</button>
+  </div>
+
+  <!-- Collection Table -->
+  <table>
+    <thead>
+      <tr>
+        <th>Image</th>
+        <th>Card ID</th>
+        <th>Name</th>
+        <th>Color</th>
+        <th>Rarity</th>
+        <th>Market Price</th>
+        <th>Owned</th>
+        <th>Subtotal</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="collectionBody"></tbody>
+  </table>
+
+  <!-- Full-size Image Modal -->
+  <div id="imgModal" onclick="this.style.display='none'">
+    <img id="modalImg" alt="Full Card">
+  </div>
+
+  <script>
+    let collection = JSON.parse(localStorage.getItem('optcg_collection')) || [];
+    let fetchedVariants = [];
+
+    function save() {
+      localStorage.setItem('optcg_collection', JSON.stringify(collection));
+      renderTable();
+    }
+
+    async function lookupCard() {
+      const rawId = document.getElementById('cardId').value.trim().toUpperCase();
+      const status = document.getElementById('statusMsg');
+      const variantSelect = document.getElementById('variantSelect');
+
+      if (!rawId) {
+        status.textContent = 'Enter a Card ID first (e.g., OP01-025).';
+        return;
+      }
+
+      status.textContent = 'Searching OPTCG API...';
+      variantSelect.style.display = 'none';
+      fetchedVariants = [];
+
+      // Choose endpoint based on prefix (ST = Starter Deck, P = Promo, otherwise Booster/Set)
+      let endpoint = `https://optcgapi.com{rawId}/`;
+      if (rawId.startsWith('ST')) {
+        endpoint = `https://optcgapi.com{rawId}/`;
+      } else if (rawId.startsWith('P-')) {
+        endpoint = `https://optcgapi.com{rawId}/`;
+      }
+
+      try {
+        const res = await fetch(endpoint);
+        if (!res.ok) throw new Error('Card not found');
+        const data = await res.json();
+
+        if (!Array.isArray(data) || data.length === 0) {
+          throw new Error('No card data returned');
+        }
+
+        fetchedVariants = data;
+
+        if (data.length > 1) {
+          variantSelect.innerHTML = data.map((item, idx) =>
+            `<option value="${idx}">${item.card_name} (${item.rarity || 'Variant'}) - $${Number(item.market_price || 0).toFixed(2)}</option>`
+          ).join('');
+          variantSelect.style.display = 'inline-block';
+        }
+
+        fillFormWithCard(data[0]);
+        status.textContent = `Found ${data.length} version(s)!`;
+      } catch (err) {
+        status.textContent = 'Card not found in API—you can still enter details manually.';
+        document.getElementById('previewImg').style.display = 'none';
+      }
+    }
+
+    function applyVariant() {
+      const idx = document.getElementById('variantSelect').value;
+      if (fetchedVariants[idx]) {
+        fillFormWithCard(fetchedVariants[idx]);
+      }
+    }
+
+    function fillFormWithCard(card) {
+      document.getElementById('cardName').value = card.card_name || '';
+      document.getElementById('cardRarity').value = card.rarity || '';
+      document.getElementById('cardPrice').value = Number(card.market_price || card.inventory_price || 0).toFixed(2);
+
+      const rawColor = (card.card_color || 'Red').split(' ')[0];
+      const colorSelect = document.getElementById('cardColor');
+      const matchedOption = Array.from(colorSelect.options).find(o => o.value.toLowerCase() === rawColor.toLowerCase());
+      colorSelect.value = matchedOption ? matchedOption.value : 'Multi';
+
+      const imgUrl = card.card_image || '';
+      document.getElementById('cardImgUrl').value = imgUrl;
+
+      const preview = document.getElementById('previewImg');
+      if (imgUrl) {
+        preview.src = imgUrl;
+        preview.style.display = 'block';
+      } else {
+        preview.style.display = 'none';
+      }
+    }
+
+    document.getElementById('cardForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const id = document.getElementById('cardId').value.trim().toUpperCase() || 'CUSTOM';
+      const name = document.getElementById('cardName').value.trim();
+      const color = document.getElementById('cardColor').value;
+      const rarity = document.getElementById('cardRarity').value.trim().toUpperCase();
+      const price = parseFloat(document.getElementById('cardPrice').value) || 0;
+      const qty = parseInt(document.getElementById('cardQty').value, 10) || 1;
+      const imgUrl = document.getElementById('cardImgUrl').value.trim();
+
+      const existing = collection.find(c => c.id === id && c.rarity === rarity && c.imgUrl === imgUrl);
+      if (existing) {
+        existing.qty += qty;
+        existing.price = price;
+      } else {
+        collection.push({ id, name, color, rarity, price, qty, imgUrl });
+      }
+
+      e.target.reset();
+      document.getElementById('cardId').value = '';
+      document.getElementById('cardQty').value = 1;
+      document.getElementById('cardPrice').value = '0.00';
+      document.getElementById('previewImg').style.display = 'none';
+      document.getElementById('variantSelect').style.display = 'none';
+      document.getElementById('statusMsg').textContent = '';
+save();
+});
+function updateQty(index, delta) {
+collection[index].qty += delta;
+if (collection[index].qty <= 0) collection.splice(index, 1);
+save();
+}
+function openModal(src) {
+if (!src) return;
+document.getElementById('modalImg').src = src;
+document.getElementById('imgModal').style.display = 'flex';
+}
+function renderTable() {
+const search = document.getElementById('searchInput').value.toLowerCase();
+const colorFilter = document.getElementById('filterColor').value;
+const tbody = document.getElementById('collectionBody');
+tbody.innerHTML = '';
+let totalCards = 0;
+let totalValue = 0;
+collection.forEach((card, index) => {
+const price = Number(card.price || 0);
+const subtotal = price * card.qty;
+totalCards += card.qty;
+totalValue += subtotal;
+const matchesSearch = card.id.toLowerCase().includes(search) || card.name.toLowerCase().includes(search);
+const matchesColor = !colorFilter || card.color === colorFilter;
+if (matchesSearch && matchesColor) {
+const imgTag = card.imgUrl
+? <img src="${card.imgUrl}" class="card-thumb" alt="${card.name}" onclick="openModal('${card.imgUrl}')">
+: <span style="color:#666;font-size:0.8rem;">No img</span>;
+tbody.innerHTML += `
+${imgTag}
+${card.id}${card.name}${card.color}${card.rarity}$${price.toFixed(2)}${card.qty}$${subtotal.toFixed(2)}`;
+}
+});
+document.getElementById('totalCount').textContent = totalCards;
+document.getElementById('uniqueCount').textContent = collection.length;
+document.getElementById('totalValue').textContent = $${totalValue.toFixed(2)};
+}
+function exportData() {
+const blob = new Blob([JSON.stringify(collection, null, 2)], { type: 'application/json' });
+const a = document.createElement('a');
+a.href = URL.createObjectURL(blob);
+a.download = 'one-piece-collection.json';
+a.click();
+}
+function importData(event) {
+const file = event.target.files[0];
+if (!file) return;
+const reader = new FileReader();
+reader.onload = (e) => {
+collection = JSON.parse(e.target.result);
+save();
+};
+reader.readAsText(file);
+}
+renderTable();
